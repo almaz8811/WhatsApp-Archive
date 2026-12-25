@@ -83,6 +83,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(rows)
         if u.path.startswith("/media/"):
             rel = urllib.parse.unquote(u.path[len("/media/"):])
+            rel = rel.replace("\\", "/")
+            if rel.startswith("media/"):
+                rel = rel[len("media/"):]
             path = (MEDIA / rel).resolve()
             if not str(path).startswith(str(MEDIA.resolve())) or not path.is_file():
                 return self.send_error(404)

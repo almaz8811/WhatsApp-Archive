@@ -65,7 +65,7 @@ def extract_zip(zip_path, media_root, import_root):
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 dest = dest_dir / f"{digest[:20]}_{target.name}"
                 if not dest.exists(): shutil.copy2(target, dest)
-                media_map[target.name] = (str(dest).replace("\\","/"), category)
+                media_map[target.name] = (f"media/{category}/{dest.name}", category)
     if not txt_files:
         raise ValueError("В ZIP не найден TXT-файл экспорта WhatsApp.")
     # Prefer the largest TXT if ZIP contains unrelated text files.

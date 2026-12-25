@@ -4,7 +4,7 @@ async function api(url,opts){const r=await fetch(url,opts);const d=await r.json(
 async function loadChats(){const chats=await api("/api/chats");const box=$("#chatList");box.innerHTML="";if(!chats.length){box.innerHTML='<div class="muted pad">Пока нет импортированных чатов</div>';return}
  chats.forEach(c=>{const el=document.createElement("div");el.className="chat-item"+(activeChat===c.id?" active":"");el.dataset.name=c.name.toLowerCase();el.innerHTML=`<div class="chat-name"></div><div class="chat-meta">${c.count} сообщений${c.last_message?" · "+c.last_message:""}</div>`;el.querySelector(".chat-name").textContent=c.name;el.onclick=()=>openChat(c.id,c.name,c.count);box.append(el)})}
 async function openChat(id,name,count){activeChat=id;lastId=0;$("#welcome").classList.add("hidden");$("#conversation").classList.remove("hidden");$("#chatTitle").textContent=name;$("#chatSub").textContent=count+" сообщений";$("#messages").innerHTML="";await loadMessages(true);loadChats()}
-function mediaHtml(m){if(!m.media_path)return "";const url="/"+m.media_path.replaceAll("\\","/");const type=m.media_type;
+function mediaHtml(m){if(!m.media_path)return "";const url="/media/"+m.media_path.replaceAll("\\","/").replace(/^media\//,"");const type=m.media_type;
  if(type==="photos")return `<a href="${url}" target="_blank"><img class="media" loading="lazy" src="${url}"></a>`;
  if(type==="videos")return `<video class="media" controls preload="metadata" src="${url}"></video>`;
  if(type==="audio")return `<audio class="media" controls preload="none" src="${url}"></audio>`;
