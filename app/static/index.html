@@ -10,4 +10,10 @@
 <div id="messages" class="messages"></div><div class="load-more"><button id="loadMore">Загрузить ещё</button></div></section></main>
 </div>
 <input type="file" id="zipFile" accept=".zip,application/zip" hidden>
-<div id="toast" class="toast hidden"></div><script src="/app.js"></script></body></html>
+<div id="toast" class="toast hidden"></div>
+<div id="mediaModal" class="media-modal hidden" role="dialog" aria-modal="true" aria-label="Просмотр медиа">
+  <button id="mediaModalClose" class="media-modal-close" type="button" aria-label="Закрыть">×</button>
+  <div id="mediaModalContent" class="media-modal-content"></div>
+  <div id="mediaModalCaption" class="media-modal-caption"></div>
+</div>
+<script src="/app.js"></script></body></html>

@@ -5,10 +5,17 @@ async function loadChats(){const chats=await api("/api/chats");const box=$("#cha
  chats.forEach(c=>{const el=document.createElement("div");el.className="chat-item"+(activeChat===c.id?" active":"");el.dataset.name=c.name.toLowerCase();el.innerHTML=`<div class="chat-name"></div><div class="chat-meta">${c.count} сообщений${c.last_message?" · "+c.last_message:""}</div>`;el.querySelector(".chat-name").textContent=c.name;el.onclick=()=>openChat(c.id,c.name,c.count);box.append(el)})}
 async function openChat(id,name,count){activeChat=id;lastId=0;$("#welcome").classList.add("hidden");$("#conversation").classList.remove("hidden");$("#chatTitle").textContent=name;$("#chatSub").textContent=count+" сообщений";$("#messages").innerHTML="";await loadMessages(true);loadChats()}
 function mediaHtml(m){if(!m.media_path)return "";const url="/media/"+m.media_path.replaceAll("\\","/").replace(/^media\//,"");const type=m.media_type;
- if(type==="photos")return `<a href="${url}" target="_blank"><img class="media" loading="lazy" src="${url}"></a>`;
- if(type==="videos")return `<video class="media" controls preload="metadata" src="${url}"></video>`;
- if(type==="audio")return `<audio class="media" controls preload="none" src="${url}"></audio>`;
- return `<a class="file-link" href="${url}" target="_blank">📎 ${m.media_path.split("/").pop()}</a>`}
+ const safeUrl=url.replaceAll('"','%22');
+ if(type==="photos")return `<button class="media-preview" type="button" data-kind="image" data-src="${safeUrl}" data-caption="${escapeAttr(m.media_path.split("/").pop())}"><img class="media" loading="lazy" src="${safeUrl}" alt="Фото"></button>`;
+ if(type==="videos")return `<button class="media-preview media-preview-video" type="button" data-kind="video" data-src="${safeUrl}" data-caption="${escapeAttr(m.media_path.split("/").pop())}"><video class="media" muted preload="metadata" src="${safeUrl}"></video></button>`;
+ if(type==="audio")return `<audio class="media" controls preload="none" src="${safeUrl}"></audio>`;
+ return `<a class="file-link" href="${safeUrl}" target="_blank">📎 ${m.media_path.split("/").pop()}</a>`}
+function escapeAttr(value){return String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;")}
+function openMedia(kind,src,caption){const modal=$("#mediaModal"),content=$("#mediaModalContent");content.innerHTML="";
+ if(kind==="image"){const img=document.createElement("img");img.src=src;img.alt=caption||"Фото";content.append(img);}
+ else if(kind==="video"){const video=document.createElement("video");video.src=src;video.controls=true;video.autoplay=true;video.playsInline=true;content.append(video);}
+ $("#mediaModalCaption").textContent=caption||"";modal.classList.remove("hidden");document.body.classList.add("modal-open");$("#mediaModalClose").focus();}
+function closeMedia(){const modal=$("#mediaModal");const video=modal.querySelector("video");if(video){video.pause();video.removeAttribute("src");video.load();}modal.classList.add("hidden");$("#mediaModalContent").innerHTML="";document.body.classList.remove("modal-open");}
 function renderMessage(m){const el=document.createElement("div");el.className="bubble";const text=m.body||"";el.innerHTML="";if(m.sender){const s=document.createElement("div");s.className="sender";s.textContent=m.sender;el.append(s)}
  const b=document.createElement("div");b.textContent=text;el.append(b);const media=document.createElement("div");media.innerHTML=mediaHtml(m);el.append(media);const time=document.createElement("div");time.className="time";time.textContent=m.timestamp;el.append(time);el.dataset.id=m.id;return el}
 async function loadMessages(reset=false){if(!activeChat||loading)return;loading=true;try{const q=$("#messageSearch").value.trim();const url=`/api/messages?chat_id=${activeChat}&limit=100${q?"&q="+encodeURIComponent(q):""}${lastId?"&before="+lastId:""}`;const rows=await api(url);if(reset)$("#messages").innerHTML="";const box=$("#messages");if(reset){rows.forEach(m=>box.append(renderMessage(m)));box.scrollTop=box.scrollHeight;}else{const frag=document.createDocumentFragment();rows.forEach(m=>frag.append(renderMessage(m)));box.prepend(frag);}if(rows.length)lastId=rows[0].id;$("#loadMore").style.display=rows.length===100?"inline-block":"none"}catch(e){toast(e.message)}finally{loading=false}}
@@ -17,3 +24,7 @@ $("#zipFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;toast("�
 $("#loadMore").onclick=()=>loadMessages(false);$("#messageSearch").onkeydown=e=>{if(e.key==="Enter"){lastId=0;loadMessages(true)}};
 $("#chatFilter").oninput=e=>{const q=e.target.value.toLowerCase();document.querySelectorAll(".chat-item").forEach(x=>x.style.display=x.dataset.name.includes(q)?"":"none")};
 loadChats().catch(e=>toast(e.message));
+document.addEventListener("click",e=>{const btn=e.target.closest(".media-preview");if(btn){openMedia(btn.dataset.kind,btn.dataset.src,btn.dataset.caption);}});
+$("#mediaModalClose").onclick=closeMedia;
+$("#mediaModal").addEventListener("click",e=>{if(e.target===$("#mediaModal"))closeMedia();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#mediaModal").classList.contains("hidden"))closeMedia();});
