@@ -24,7 +24,9 @@ $("#zipFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;toast("�
 $("#loadMore").onclick=()=>loadMessages(false);$("#messageSearch").onkeydown=e=>{if(e.key==="Enter"){lastId=0;loadMessages(true)}};
 $("#chatFilter").oninput=e=>{const q=e.target.value.toLowerCase();document.querySelectorAll(".chat-item").forEach(x=>x.style.display=x.dataset.name.includes(q)?"":"none")};
 loadChats().catch(e=>toast(e.message));
-document.addEventListener("click",e=>{const btn=e.target.closest(".media-preview");if(btn){openMedia(btn.dataset.kind,btn.dataset.src,btn.dataset.caption);}});
+// Обработчик в capture-фазе: гарантированно перехватываем нажатие до любых
+// возможных обработчиков ссылок/родительских элементов.
+document.addEventListener("click",e=>{const btn=e.target.closest(".media-preview");if(btn){e.preventDefault();e.stopPropagation();openMedia(btn.dataset.kind,btn.dataset.src,btn.dataset.caption);}},true);
 $("#mediaModalClose").onclick=closeMedia;
 $("#mediaModal").addEventListener("click",e=>{if(e.target===$("#mediaModal"))closeMedia();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#mediaModal").classList.contains("hidden"))closeMedia();});
