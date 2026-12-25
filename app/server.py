@@ -101,19 +101,39 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error":"Некорректный размер запроса."},400)
         if length <= 0 or length > 1024 * 1024 * 1024:
             return self.send_json({"error":"Пустой архив или размер запроса превышает 1 ГБ."},400)
+
+        # Parse browser multipart/form-data upload directly.
+        # This avoids differences between email.parser implementations on Windows.
+        import re
+        boundary_match = re.search(r'boundary=(?:"([^"]+)"|([^;]+))', content_type)
+        if not boundary_match:
+            return self.send_json({"error":"Браузер не передал границу multipart-запроса."},400)
+        boundary = (boundary_match.group(1) or boundary_match.group(2)).strip().encode("ascii", errors="ignore")
         body = self.rfile.read(length)
-        try:
-            message = BytesParser(policy=default).parsebytes(
-                b"Content-Type: " + content_type.encode("ascii") + b"\\r\\nMIME-Version: 1.0\\r\\n\\r\\n" + body
-            )
-            item = next((part for part in message.iter_parts()
-                         if part.get_param("name", header="content-disposition") == "file"), None)
-            if item is None:
-                return self.send_json({"error":"Выберите ZIP-файл."},400)
-            filename = Path(item.get_filename() or "").name
-            payload = item.get_payload(decode=True) or b""
-        except Exception as exc:
-            return self.send_json({"error":"Не удалось прочитать загруженный файл: " + str(exc)},400)
+        filename = ""
+        payload = None
+        for part in body.split(b"--" + boundary):
+            if b'Content-Disposition:' not in part or b'name="file"' not in part:
+                continue
+            head, sep, data = part.partition(b"\\r\\n\\r\\n")
+            if not sep:
+                head, sep, data = part.partition(b"\\n\\n")
+            if not sep:
+                continue
+            filename_match = re.search(rb'filename="([^"]*)"', head)
+            if not filename_match:
+                continue
+            filename = filename_match.group(1).decode("utf-8", errors="replace")
+            payload = data.rstrip(b"\\r\\n-")
+            break
+        filename = Path(filename.replace("\\\\", "/")).name
+        if payload is None or not filename:
+            return self.send_json({"error":"Не удалось получить ZIP-файл из формы. Попробуйте выбрать файл ещё раз."},400)
+        if not filename.lower().endswith(".zip"):
+            return self.send_json({"error":"Нужен ZIP-архив экспорта WhatsApp."},400)
+        IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
+        zip_path = IMPORTS / (datetime.now().strftime("%Y%m%d_%H%M%S_") + filename)
+        zip_path.write_bytes(payload)
         if not filename.lower().endswith(".zip"):
             return self.send_json({"error":"Нужен ZIP-архив экспорта WhatsApp."},400)
         IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
