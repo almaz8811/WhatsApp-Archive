@@ -1,9 +1,9 @@
-const $=s=>document.querySelector(s);let activeChat=null,lastId=0,loading=false,hasMore=true;
+const $=s=>document.querySelector(s);let activeChat=null,lastId=0,loading=false,hasMore=true,activeTab="messages";
 function toast(s){const t=$("#toast");t.textContent=s;t.classList.remove("hidden");setTimeout(()=>t.classList.add("hidden"),5000)}
 async function api(url,opts){const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw Error(d.error||"Ошибка");return d}
 async function loadChats(){const chats=await api("/api/chats");const box=$("#chatList");box.innerHTML="";if(!chats.length){box.innerHTML='<div class="muted pad">Пока нет импортированных чатов</div>';return}
  chats.forEach(c=>{const el=document.createElement("div");el.className="chat-item"+(activeChat===c.id?" active":"");el.dataset.name=c.name.toLowerCase();el.innerHTML=`<div class="chat-name"></div><div class="chat-meta">${c.count} сообщений${c.last_message?" · "+c.last_message:""}</div>`;el.querySelector(".chat-name").textContent=c.name;el.onclick=()=>openChat(c.id,c.name,c.count);box.append(el)})}
-async function openChat(id,name,count){activeChat=id;lastId=0;hasMore=true;$("#welcome").classList.add("hidden");$("#conversation").classList.remove("hidden");$("#chatTitle").textContent=name;$("#chatSub").textContent=count+" сообщений";$("#messages").innerHTML="";await loadMessages(true);loadChats()}
+async function openChat(id,name,count){activeChat=id;lastId=0;hasMore=true;$("#welcome").classList.add("hidden");$("#conversation").classList.remove("hidden");$("#chatTitle").textContent=name;$("#chatSub").textContent=count+" сообщений";$("#messages").innerHTML="";setTab("messages");await loadMessages(true);loadChats()}
 function mediaHtml(m){if(!m.media_path)return "";const url="/media/"+m.media_path.replaceAll("\\","/").replace(/^media\//,"");const type=m.media_type;
  const safeUrl=url.replaceAll('"','%22');
  if(type==="photos")return `<button class="media-preview" type="button" data-kind="image" data-src="${safeUrl}" data-caption="${escapeAttr(m.media_path.split("/").pop())}"><img class="media" loading="lazy" src="${safeUrl}" alt="Фото"></button>`;
@@ -18,6 +18,30 @@ function openMedia(kind,src,caption){const modal=$("#mediaModal"),content=$("#me
 function closeMedia(){const modal=$("#mediaModal");const video=modal.querySelector("video");if(video){video.pause();video.removeAttribute("src");video.load();}modal.classList.add("hidden");$("#mediaModalContent").innerHTML="";document.body.classList.remove("modal-open");}
 function renderMessage(m){const el=document.createElement("div");el.className="bubble";const text=m.body||"";el.innerHTML="";if(m.sender){const s=document.createElement("div");s.className="sender";s.textContent=m.sender;el.append(s)}
  const b=document.createElement("div");b.textContent=text;el.append(b);const media=document.createElement("div");media.innerHTML=mediaHtml(m);el.append(media);const time=document.createElement("div");time.className="time";time.textContent=m.timestamp;el.append(time);el.dataset.id=m.id;return el}
+function setTab(tab){activeTab=tab;document.querySelectorAll(".chat-tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
+ const messages=tab==="messages";$("#messages").classList.toggle("hidden",!messages);$("#attachments").classList.toggle("hidden",messages);$("#messagesLoadMore").classList.toggle("hidden",!messages);$("#messageSearch").classList.toggle("hidden",!messages);
+ if(!messages)loadAttachments(tab);
+}
+async function loadAttachments(tab){const box=$("#attachments");box.innerHTML='<div class="attachment-loading">Загрузка…</div>';
+ try{const rows=await api(`/api/attachments?chat_id=${activeChat}&category=${tab}`);box.innerHTML="";
+  if(!rows.length){box.innerHTML='<div class="attachment-empty">В этом разделе пока нет вложений</div>';return;}
+  rows.forEach(m=>{const card=document.createElement("article");card.className=tab==="media"?"attachment-card media-card":"attachment-card file-card";
+   const url="/media/"+m.media_path.replaceAll("\\","/").replace(/^media\//,"");const name=m.media_path.split(/[\\/]/).pop();
+   if(tab==="media"){
+    let preview="";
+    if(m.media_type==="photos")preview=`<button class="media-preview attachment-thumb" type="button" data-kind="image" data-src="${url}" data-caption="${escapeAttr(name)}"><img loading="lazy" src="${url}" alt="Фото"></button>`;
+    else if(m.media_type==="videos")preview=`<button class="media-preview attachment-thumb" type="button" data-kind="video" data-src="${url}" data-caption="${escapeAttr(name)}"><video muted preload="metadata" src="${url}"></video></button>`;
+    else preview=`<div class="attachment-audio">🎵<audio controls preload="none" src="${url}"></audio></div>`;
+    card.innerHTML=preview+`<div class="attachment-info"><div class="attachment-name"></div><div class="attachment-meta"></div></div>`;
+   }else{
+    card.innerHTML=`<div class="file-icon">📄</div><div class="attachment-info"><a class="attachment-name file-download"></a><div class="attachment-meta"></div></div><a class="download-icon" download>⬇</a>`;
+    const link=card.querySelector(".file-download");link.href=url;link.download=name;link.textContent=name;card.querySelector(".download-icon").href=url;card.querySelector(".download-icon").download=name;
+   }
+   const nm=card.querySelector(".attachment-name");if(tab==="media")nm.textContent=name;
+   card.querySelector(".attachment-meta").textContent=[m.sender,m.timestamp].filter(Boolean).join(" · ");box.append(card);
+  });
+ }catch(e){box.innerHTML='<div class="attachment-empty">Не удалось загрузить вложения</div>';toast(e.message)}
+}
 async function loadMessages(reset=false){
  if(!activeChat||loading||(!reset&&!hasMore))return;
  loading=true;
@@ -36,6 +60,7 @@ async function loadMessages(reset=false){
   $("#loadMore").style.display=hasMore?"inline-block":"none";
  }catch(e){toast(e.message)}finally{loading=false}
 }
+document.querySelectorAll(".chat-tab").forEach(b=>b.addEventListener("click",()=>setTab(b.dataset.tab)));
 $("#importBtn").onclick=$("#welcomeImport").onclick=()=>$("#zipFile").click();
 function showImportProgress(percent,stage,fileName){
  const overlay=$("#importOverlay");overlay.classList.remove("hidden");

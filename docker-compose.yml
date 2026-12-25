@@ -1,0 +1,28 @@
+services:
+  whatsapp-archive:
+    container_name: whatsapp-archive
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: whatsapp-archive:2.1
+    restart: unless-stopped
+    user: "1026:100"
+    ports:
+      - "8054:8000"
+    environment:
+      TZ: Europe/Moscow
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./app:/app/app:ro
+      - ./config.json:/app/config.json:ro
+      - ./database:/app/database
+      - ./media:/app/media
+      - ./imports:/app/imports
+      - ./backups:/app/backups
+    networks:
+      - docker_network
+
+networks:
+  docker_network:
+    external: true
+    name: docker_network

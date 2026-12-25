@@ -82,6 +82,24 @@ class Handler(SimpleHTTPRequestHandler):
                     MAX(m.timestamp) last_message FROM chats c LEFT JOIN messages m ON m.chat_id=c.id
                     GROUP BY c.id ORDER BY last_message DESC""").fetchall()
             return self.send_json([dict(r) for r in rows])
+        if u.path == "/api/attachments":
+            q = urllib.parse.parse_qs(u.query)
+            try:
+                chat_id = int(q.get("chat_id", ["0"])[0])
+            except ValueError:
+                return self.send_json({"error": "Некорректный chat_id"}, 400)
+            category = q.get("category", ["media"])[0]
+            if category == "files":
+                type_sql = "media_type = 'documents'"
+            else:
+                type_sql = "media_type IN ('photos','videos','audio')"
+            with DB_LOCK, connect() as con:
+                rows = [dict(r) for r in con.execute(
+                    f"SELECT id, timestamp, sender, body, media_path, media_type "
+                    f"FROM messages WHERE chat_id=? AND media_path IS NOT NULL AND {type_sql} "
+                    "ORDER BY timestamp DESC, id DESC LIMIT 5000", (chat_id,)
+                ).fetchall()]
+            return self.send_json(rows)
         if u.path == "/api/messages":
             q = urllib.parse.parse_qs(u.query)
             try: chat_id = int(q.get("chat_id",["0"])[0])

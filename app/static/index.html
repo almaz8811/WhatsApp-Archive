@@ -1,13 +1,20 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WhatsApp Archive</title><link rel="stylesheet" href="/style.css?v=1.8"></head>
+<title>WhatsApp Archive</title><link rel="stylesheet" href="/style.css?v=1.9"></head>
 <body><div class="app">
 <aside class="sidebar"><header><div class="brand">WhatsApp Archive</div><button id="importBtn" class="primary">＋ Импорт ZIP</button></header>
 <div class="side-search"><input id="chatFilter" placeholder="Поиск чатов"></div><div id="chatList" class="chat-list"><div class="muted pad">Пока нет импортированных чатов</div></div>
 <div class="side-foot">Локальный архив · данные хранятся на вашем NAS</div></aside>
 <main class="main"><section id="welcome" class="welcome"><div class="welcome-icon">◉</div><h1>WhatsApp Archive</h1><p>Выберите чат слева или импортируйте ZIP-экспорт WhatsApp с Android.</p><button class="primary" id="welcomeImport">Импортировать переписку</button></section>
 <section id="conversation" class="conversation hidden"><header class="chat-header"><div><div id="chatTitle" class="chat-title"></div><div id="chatSub" class="muted"></div></div><input id="messageSearch" placeholder="Поиск в переписке"></header>
-<div id="messages" class="messages"></div><div class="load-more"><button id="loadMore">Загрузить ещё</button></div></section></main>
+<nav class="chat-tabs" aria-label="Разделы чата">
+  <button class="chat-tab active" data-tab="messages" type="button">Переписка</button>
+  <button class="chat-tab" data-tab="media" type="button">Медиа</button>
+  <button class="chat-tab" data-tab="files" type="button">Файлы</button>
+</nav>
+<div id="messages" class="messages chat-pane"></div>
+<div id="attachments" class="attachments chat-pane hidden"></div>
+<div class="load-more" id="messagesLoadMore"><button id="loadMore">Загрузить ещё</button></div></section></main>
 </div>
 <input type="file" id="zipFile" accept=".zip,application/zip" hidden>
 <div id="toast" class="toast hidden"></div>
@@ -25,4 +32,4 @@
   <div id="mediaModalContent" class="media-modal-content"></div>
   <div id="mediaModalCaption" class="media-modal-caption"></div>
 </div>
-<script src="/app.js?v=1.8"></script></body></html>
+<script src="/app.js?v=1.9"></script></body></html>
