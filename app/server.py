@@ -1,0 +1,132 @@
+import json, sqlite3, shutil, hashlib, mimetypes, urllib.parse, threading
+from pathlib import Path
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from datetime import datetime
+import cgi, sys
+sys.path.insert(0, str(Path(__file__).parent))
+from importer import extract_zip, parse_export
+
+ROOT = Path(__file__).resolve().parent.parent
+CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+DB = ROOT / CFG["database"]
+MEDIA = ROOT / CFG["media_dir"]
+IMPORTS = ROOT / CFG["imports_dir"]
+BACKUPS = ROOT / CFG["backups_dir"]
+STATIC = Path(__file__).parent / "static"
+DB_LOCK = threading.RLock()
+
+def connect():
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DB, timeout=60)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=DELETE")
+    con.execute("PRAGMA synchronous=FULL")
+    con.execute("PRAGMA foreign_keys=ON")
+    return con
+
+def init_db():
+    with DB_LOCK, connect() as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS chats(
+            id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS messages(
+            id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, timestamp TEXT NOT NULL,
+            sender TEXT NOT NULL, body TEXT NOT NULL, media_path TEXT, media_type TEXT,
+            fingerprint TEXT UNIQUE NOT NULL, FOREIGN KEY(chat_id) REFERENCES chats(id))""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_id,timestamp,id)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_messages_body ON messages(body)")
+init_db()
+
+def backup_db():
+    if DB.exists():
+        BACKUPS.mkdir(exist_ok=True)
+        dest = BACKUPS / ("archive_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".db")
+        shutil.copy2(DB, dest)
+
+def chat_name(txt_path):
+    name = txt_path.stem
+    name = name.replace("_чат WhatsApp", "").replace("WhatsApp Chat with ", "")
+    return name.strip() or "Импортированный чат"
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(STATIC), **kwargs)
+    def log_message(self, fmt, *args):
+        print("[HTTP]", fmt % args)
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8")
+        self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data)
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/chats":
+            with DB_LOCK, connect() as con:
+                rows = con.execute("""SELECT c.id,c.name,COUNT(m.id) count,
+                    MAX(m.timestamp) last_message FROM chats c LEFT JOIN messages m ON m.chat_id=c.id
+                    GROUP BY c.id ORDER BY last_message DESC""").fetchall()
+            return self.send_json([dict(r) for r in rows])
+        if u.path == "/api/messages":
+            q = urllib.parse.parse_qs(u.query)
+            try: chat_id = int(q.get("chat_id",["0"])[0])
+            except ValueError: return self.send_json({"error":"Некорректный chat_id"},400)
+            search = q.get("q",[""])[0].strip()
+            before = int(q.get("before",["0"])[0] or 0)
+            limit = min(max(int(q.get("limit",["100"])[0]),1),300)
+            sql = "SELECT * FROM messages WHERE chat_id=?"
+            args = [chat_id]
+            if search: sql += " AND body LIKE ?"; args.append("%"+search+"%")
+            if before: sql += " AND id<?"; args.append(before)
+            sql += " ORDER BY timestamp DESC,id DESC LIMIT ?"; args.append(limit)
+            with DB_LOCK, connect() as con: rows = [dict(r) for r in con.execute(sql,args).fetchall()]
+            rows.reverse()
+            return self.send_json(rows)
+        if u.path.startswith("/media/"):
+            rel = urllib.parse.unquote(u.path[len("/media/"):])
+            path = (MEDIA / rel).resolve()
+            if not str(path).startswith(str(MEDIA.resolve())) or not path.is_file():
+                return self.send_error(404)
+            mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            self.send_response(200); self.send_header("Content-Type",mime)
+            self.send_header("Content-Length",str(path.stat().st_size)); self.end_headers()
+            with open(path,"rb") as f: shutil.copyfileobj(f,self.wfile)
+            return
+        return super().do_GET()
+    def do_POST(self):
+        if self.path != "/api/import": return self.send_error(404)
+        form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={
+            "REQUEST_METHOD":"POST","CONTENT_TYPE":self.headers.get("Content-Type",""),
+            "CONTENT_LENGTH":self.headers.get("Content-Length","0")})
+        item = form["file"] if "file" in form else None
+        if item is None or not getattr(item,"filename",None):
+            return self.send_json({"error":"Выберите ZIP-файл."},400)
+        filename = Path(item.filename).name
+        if not filename.lower().endswith(".zip"):
+            return self.send_json({"error":"Нужен ZIP-архив экспорта WhatsApp."},400)
+        IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
+        zip_path = IMPORTS / (datetime.now().strftime("%Y%m%d_%H%M%S_") + filename)
+        with open(zip_path,"wb") as out: shutil.copyfileobj(item.file,out)
+        try:
+            txt, media_map, extracted = extract_zip(zip_path, MEDIA, IMPORTS)
+            msgs = parse_export(txt, media_map)
+            name = chat_name(txt)
+            backup_db()
+            added = 0
+            with DB_LOCK, connect() as con:
+                con.execute("INSERT OR IGNORE INTO chats(name,created_at) VALUES(?,?)",(name,datetime.now().isoformat(sep=" ")))
+                chat_id = con.execute("SELECT id FROM chats WHERE name=?",(name,)).fetchone()["id"]
+                for m in msgs:
+                    canonical = "\x1f".join([name,m["timestamp"],m["sender"],m["text"],m["media_path"] or ""])
+                    fp = hashlib.sha256(canonical.encode("utf-8",errors="replace")).hexdigest()
+                    cur = con.execute("""INSERT OR IGNORE INTO messages
+                        (chat_id,timestamp,sender,body,media_path,media_type,fingerprint)
+                        VALUES(?,?,?,?,?,?,?)""",(chat_id,m["timestamp"],m["sender"],m["text"],m["media_path"],m["media_type"],fp))
+                    added += cur.rowcount
+            return self.send_json({"ok":True,"chat":name,"parsed":len(msgs),"added":added,"skipped":len(msgs)-added})
+        except Exception as e:
+            return self.send_json({"error":str(e)},500)
+
+if __name__ == "__main__":
+    host, port = CFG.get("host","127.0.0.1"), int(CFG.get("port",8000))
+    print(f"WhatsApp Archive запущен: http://{host}:{port}")
+    print("Остановить: Ctrl+C. Не закрывайте сетевой диск во время импорта.")
+    try: ThreadingHTTPServer((host,port),Handler).serve_forever()
+    except KeyboardInterrupt: print("\nСервер остановлен.")
