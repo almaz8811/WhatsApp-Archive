@@ -1,9 +1,9 @@
-const $=s=>document.querySelector(s);let activeChat=null,lastId=0,loading=false;
+const $=s=>document.querySelector(s);let activeChat=null,lastId=0,loading=false,hasMore=true;
 function toast(s){const t=$("#toast");t.textContent=s;t.classList.remove("hidden");setTimeout(()=>t.classList.add("hidden"),5000)}
 async function api(url,opts){const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw Error(d.error||"Ошибка");return d}
 async function loadChats(){const chats=await api("/api/chats");const box=$("#chatList");box.innerHTML="";if(!chats.length){box.innerHTML='<div class="muted pad">Пока нет импортированных чатов</div>';return}
  chats.forEach(c=>{const el=document.createElement("div");el.className="chat-item"+(activeChat===c.id?" active":"");el.dataset.name=c.name.toLowerCase();el.innerHTML=`<div class="chat-name"></div><div class="chat-meta">${c.count} сообщений${c.last_message?" · "+c.last_message:""}</div>`;el.querySelector(".chat-name").textContent=c.name;el.onclick=()=>openChat(c.id,c.name,c.count);box.append(el)})}
-async function openChat(id,name,count){activeChat=id;lastId=0;$("#welcome").classList.add("hidden");$("#conversation").classList.remove("hidden");$("#chatTitle").textContent=name;$("#chatSub").textContent=count+" сообщений";$("#messages").innerHTML="";await loadMessages(true);loadChats()}
+async function openChat(id,name,count){activeChat=id;lastId=0;hasMore=true;$("#welcome").classList.add("hidden");$("#conversation").classList.remove("hidden");$("#chatTitle").textContent=name;$("#chatSub").textContent=count+" сообщений";$("#messages").innerHTML="";await loadMessages(true);loadChats()}
 function mediaHtml(m){if(!m.media_path)return "";const url="/media/"+m.media_path.replaceAll("\\","/").replace(/^media\//,"");const type=m.media_type;
  const safeUrl=url.replaceAll('"','%22');
  if(type==="photos")return `<button class="media-preview" type="button" data-kind="image" data-src="${safeUrl}" data-caption="${escapeAttr(m.media_path.split("/").pop())}"><img class="media" loading="lazy" src="${safeUrl}" alt="Фото"></button>`;
@@ -18,10 +18,31 @@ function openMedia(kind,src,caption){const modal=$("#mediaModal"),content=$("#me
 function closeMedia(){const modal=$("#mediaModal");const video=modal.querySelector("video");if(video){video.pause();video.removeAttribute("src");video.load();}modal.classList.add("hidden");$("#mediaModalContent").innerHTML="";document.body.classList.remove("modal-open");}
 function renderMessage(m){const el=document.createElement("div");el.className="bubble";const text=m.body||"";el.innerHTML="";if(m.sender){const s=document.createElement("div");s.className="sender";s.textContent=m.sender;el.append(s)}
  const b=document.createElement("div");b.textContent=text;el.append(b);const media=document.createElement("div");media.innerHTML=mediaHtml(m);el.append(media);const time=document.createElement("div");time.className="time";time.textContent=m.timestamp;el.append(time);el.dataset.id=m.id;return el}
-async function loadMessages(reset=false){if(!activeChat||loading)return;loading=true;try{const q=$("#messageSearch").value.trim();const url=`/api/messages?chat_id=${activeChat}&limit=100${q?"&q="+encodeURIComponent(q):""}${lastId?"&before="+lastId:""}`;const rows=await api(url);if(reset)$("#messages").innerHTML="";const box=$("#messages");if(reset){rows.forEach(m=>box.append(renderMessage(m)));box.scrollTop=box.scrollHeight;}else{const frag=document.createDocumentFragment();rows.forEach(m=>frag.append(renderMessage(m)));box.prepend(frag);}if(rows.length)lastId=rows[0].id;$("#loadMore").style.display=rows.length===100?"inline-block":"none"}catch(e){toast(e.message)}finally{loading=false}}
+async function loadMessages(reset=false){
+ if(!activeChat||loading||(!reset&&!hasMore))return;
+ loading=true;
+ const box=$("#messages");
+ const oldHeight=box.scrollHeight,oldTop=box.scrollTop;
+ try{
+  const q=$("#messageSearch").value.trim();
+  const url=`/api/messages?chat_id=${activeChat}&limit=100${q?"&q="+encodeURIComponent(q):""}${lastId?"&before="+lastId:""}`;
+  const rows=await api(url);
+  if(reset){box.innerHTML="";hasMore=true;}
+  if(reset){rows.forEach(m=>box.append(renderMessage(m)));box.scrollTop=box.scrollHeight;}
+  else if(rows.length){const frag=document.createDocumentFragment();rows.forEach(m=>frag.append(renderMessage(m)));box.prepend(frag);box.scrollTop=oldTop+(box.scrollHeight-oldHeight);}
+  if(rows.length)lastId=rows[0].id;
+  if(rows.length<100)hasMore=false;
+  // Кнопка остаётся резервным способом загрузки, но обычно скрыта.
+  $("#loadMore").style.display=hasMore?"inline-block":"none";
+ }catch(e){toast(e.message)}finally{loading=false}
+}
 $("#importBtn").onclick=$("#welcomeImport").onclick=()=>$("#zipFile").click();
 $("#zipFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;toast("Импортирую архив. Не закрывайте окно…");const fd=new FormData();fd.append("file",f);try{const r=await api("/api/import",{method:"POST",body:fd});toast(`Чат «${r.chat}»: добавлено ${r.added}, пропущено ${r.skipped} дубликатов.`);await loadChats();}catch(err){toast("Импорт не выполнен: "+err.message)}e.target.value=""};
-$("#loadMore").onclick=()=>loadMessages(false);$("#messageSearch").onkeydown=e=>{if(e.key==="Enter"){lastId=0;loadMessages(true)}};
+$("#loadMore").onclick=()=>loadMessages(false);
+$("#messages").addEventListener("scroll",()=>{
+ if($("#messages").scrollTop<=120&&hasMore&&!loading)loadMessages(false);
+});
+$("#messageSearch").onkeydown=e=>{if(e.key==="Enter"){lastId=0;hasMore=true;loadMessages(true)}};
 $("#chatFilter").oninput=e=>{const q=e.target.value.toLowerCase();document.querySelectorAll(".chat-item").forEach(x=>x.style.display=x.dataset.name.includes(q)?"":"none")};
 loadChats().catch(e=>toast(e.message));
 // Обработчик в capture-фазе: гарантированно перехватываем нажатие до любых
