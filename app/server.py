@@ -2,7 +2,9 @@ import json, sqlite3, shutil, hashlib, mimetypes, urllib.parse, threading
 from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from datetime import datetime
-import cgi, sys
+import sys
+from email.parser import BytesParser
+from email.policy import default
 sys.path.insert(0, str(Path(__file__).parent))
 from importer import extract_zip, parse_export
 
@@ -92,18 +94,31 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
     def do_POST(self):
         if self.path != "/api/import": return self.send_error(404)
-        form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={
-            "REQUEST_METHOD":"POST","CONTENT_TYPE":self.headers.get("Content-Type",""),
-            "CONTENT_LENGTH":self.headers.get("Content-Length","0")})
-        item = form["file"] if "file" in form else None
-        if item is None or not getattr(item,"filename",None):
-            return self.send_json({"error":"Выберите ZIP-файл."},400)
-        filename = Path(item.filename).name
+        content_type = self.headers.get("Content-Type", "")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self.send_json({"error":"Некорректный размер запроса."},400)
+        if length <= 0 or length > 1024 * 1024 * 1024:
+            return self.send_json({"error":"Пустой архив или размер запроса превышает 1 ГБ."},400)
+        body = self.rfile.read(length)
+        try:
+            message = BytesParser(policy=default).parsebytes(
+                b"Content-Type: " + content_type.encode("ascii") + b"\\r\\nMIME-Version: 1.0\\r\\n\\r\\n" + body
+            )
+            item = next((part for part in message.iter_parts()
+                         if part.get_param("name", header="content-disposition") == "file"), None)
+            if item is None:
+                return self.send_json({"error":"Выберите ZIP-файл."},400)
+            filename = Path(item.get_filename() or "").name
+            payload = item.get_payload(decode=True) or b""
+        except Exception as exc:
+            return self.send_json({"error":"Не удалось прочитать загруженный файл: " + str(exc)},400)
         if not filename.lower().endswith(".zip"):
             return self.send_json({"error":"Нужен ZIP-архив экспорта WhatsApp."},400)
         IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
         zip_path = IMPORTS / (datetime.now().strftime("%Y%m%d_%H%M%S_") + filename)
-        with open(zip_path,"wb") as out: shutil.copyfileobj(item.file,out)
+        zip_path.write_bytes(payload)
         try:
             txt, media_map, extracted = extract_zip(zip_path, MEDIA, IMPORTS)
             msgs = parse_export(txt, media_map)
