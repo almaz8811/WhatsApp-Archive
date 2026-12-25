@@ -37,7 +37,25 @@ async function loadMessages(reset=false){
  }catch(e){toast(e.message)}finally{loading=false}
 }
 $("#importBtn").onclick=$("#welcomeImport").onclick=()=>$("#zipFile").click();
-$("#zipFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;toast("Импортирую архив. Не закрывайте окно…");const fd=new FormData();fd.append("file",f);try{const r=await api("/api/import",{method:"POST",body:fd});toast(`Чат «${r.chat}»: добавлено ${r.added}, пропущено ${r.skipped} дубликатов.`);await loadChats();}catch(err){toast("Импорт не выполнен: "+err.message)}e.target.value=""};
+function showImportProgress(percent,stage,fileName){
+ const overlay=$("#importOverlay");overlay.classList.remove("hidden");
+ const value=Math.max(0,Math.min(100,Math.round(percent||0)));
+ $("#importProgressBar").style.width=value+"%";$("#importPercent").textContent=value+"%";
+ $("#importStage").textContent=stage||"Импорт…";$("#importFileName").textContent=fileName||"";
+}
+function hideImportProgress(){setTimeout(()=>$("#importOverlay").classList.add("hidden"),700)}
+function uploadImport(file){return new Promise((resolve,reject)=>{
+ const xhr=new XMLHttpRequest();const fd=new FormData();fd.append("file",file);
+ xhr.open("POST","/api/import");xhr.responseType="json";
+ xhr.upload.onprogress=e=>{if(e.lengthComputable){const pct=Math.round(e.loaded/e.total*35);showImportProgress(pct,"Загрузка ZIP-архива…",file.name);}};
+ xhr.upload.onload=()=>showImportProgress(35,"Архив передан. Начинается обработка…",file.name);
+ xhr.onload=()=>{let data=xhr.response;if(!data){try{data=JSON.parse(xhr.responseText)}catch(_){data={error:"Сервер вернул некорректный ответ."}}}if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(new Error(data.error||"Ошибка импорта"));};
+ xhr.onerror=()=>reject(new Error("Не удалось связаться с сервером."));xhr.onabort=()=>reject(new Error("Импорт отменён."));xhr.send(fd);
+ // Во время обработки архива сервер сообщает реальный этап и процент.
+ let stopped=false;const poll=async()=>{if(stopped)return;try{const state=await api("/api/import-progress");if(state.active&&state.percent>=35)showImportProgress(state.percent,state.stage,file.name);else if(!state.active&&state.percent===100)showImportProgress(100,state.stage,file.name);}catch(_){}if(!stopped)setTimeout(poll,500);};poll();
+ xhr.addEventListener("loadend",()=>{stopped=true;});
+ });}
+$("#zipFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;showImportProgress(0,"Подготовка к загрузке…",f.name);try{const r=await uploadImport(f);showImportProgress(100,"Импорт завершён",f.name);toast(`Чат «${r.chat}»: добавлено ${r.added}, пропущено ${r.skipped} дубликатов.`);await loadChats();}catch(err){$("#importStage").textContent="Ошибка: "+err.message;$("#importProgressBar").style.background="#d9534f";toast("Импорт не выполнен: "+err.message);}finally{hideImportProgress();e.target.value="";$("#importProgressBar").style.background="";}};
 $("#loadMore").onclick=()=>loadMessages(false);
 $("#messages").addEventListener("scroll",()=>{
  if($("#messages").scrollTop<=120&&hasMore&&!loading)loadMessages(false);

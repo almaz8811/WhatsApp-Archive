@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WhatsApp Archive</title><link rel="stylesheet" href="/style.css?v=1.6"></head>
+<title>WhatsApp Archive</title><link rel="stylesheet" href="/style.css?v=1.8"></head>
 <body><div class="app">
 <aside class="sidebar"><header><div class="brand">WhatsApp Archive</div><button id="importBtn" class="primary">＋ Импорт ZIP</button></header>
 <div class="side-search"><input id="chatFilter" placeholder="Поиск чатов"></div><div id="chatList" class="chat-list"><div class="muted pad">Пока нет импортированных чатов</div></div>
@@ -11,9 +11,18 @@
 </div>
 <input type="file" id="zipFile" accept=".zip,application/zip" hidden>
 <div id="toast" class="toast hidden"></div>
+<div id="importOverlay" class="import-overlay hidden" role="status" aria-live="polite">
+  <div class="import-card">
+    <div class="import-title">Импорт переписки</div>
+    <div id="importStage" class="import-stage">Подготовка…</div>
+    <div class="progress-track"><div id="importProgressBar" class="progress-bar"></div></div>
+    <div class="import-progress-meta"><span id="importPercent">0%</span><span id="importFileName"></span></div>
+    <div class="import-note">Не закрывайте страницу и не выключайте компьютер до завершения импорта.</div>
+  </div>
+</div>
 <div id="mediaModal" class="media-modal hidden" role="dialog" aria-modal="true" aria-label="Просмотр медиа">
   <button id="mediaModalClose" class="media-modal-close" type="button" aria-label="Закрыть">×</button>
   <div id="mediaModalContent" class="media-modal-content"></div>
   <div id="mediaModalCaption" class="media-modal-caption"></div>
 </div>
-<script src="/app.js?v=1.7"></script></body></html>
+<script src="/app.js?v=1.8"></script></body></html>

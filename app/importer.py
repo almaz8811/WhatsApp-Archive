@@ -40,14 +40,15 @@ def classify(name):
     if ext in {".opus",".ogg",".mp3",".m4a",".aac",".wav",".amr"}: return "audio"
     return "documents"
 
-def extract_zip(zip_path, media_root, import_root):
+def extract_zip(zip_path, media_root, import_root, progress=None):
     extracted = Path(import_root) / (Path(zip_path).stem + "_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
     extracted.mkdir(parents=True, exist_ok=True)
     media_map = {}
     txt_files = []
     with zipfile.ZipFile(zip_path) as zf:
-        for info in zf.infolist():
-            if info.is_dir(): continue
+        files = [info for info in zf.infolist() if not info.is_dir()]
+        total = len(files)
+        for index, info in enumerate(files, 1):
             # Prevent ZIP path traversal; flatten to basename for WhatsApp's usual export layout.
             name = safe_name(info.filename)
             if not name: continue
@@ -66,17 +67,21 @@ def extract_zip(zip_path, media_root, import_root):
                 dest = dest_dir / f"{digest[:20]}_{target.name}"
                 if not dest.exists(): shutil.copy2(target, dest)
                 media_map[target.name] = (f"media/{category}/{dest.name}", category)
+            if progress and (index % 10 == 0 or index == total):
+                progress(index, total)
     if not txt_files:
         raise ValueError("В ZIP не найден TXT-файл экспорта WhatsApp.")
     # Prefer the largest TXT if ZIP contains unrelated text files.
     txt = max(txt_files, key=lambda p: p.stat().st_size)
     return txt, media_map, extracted
 
-def parse_export(txt_path, media_map):
+def parse_export(txt_path, media_map, progress=None):
     raw = txt_path.read_text(encoding="utf-8-sig", errors="replace")
+    lines = raw.splitlines()
+    total_lines = len(lines)
     messages = []
     current = None
-    for line in raw.splitlines():
+    for line_number, line in enumerate(lines, 1):
         match = None
         for pattern in PREFIXES:
             match = pattern.match(line)
@@ -93,6 +98,8 @@ def parse_export(txt_path, media_map):
             current = {"timestamp":dt, "sender":sender.strip(), "text":text, "media_path":None, "media_type":None}
         elif current is not None:
             current["text"] += "\n" + line
+        if progress and (line_number % 2000 == 0 or line_number == total_lines):
+            progress(line_number, total_lines)
     if current: messages.append(current)
 
     for msg in messages:

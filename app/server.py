@@ -16,6 +16,15 @@ IMPORTS = ROOT / CFG["imports_dir"]
 BACKUPS = ROOT / CFG["backups_dir"]
 STATIC = Path(__file__).parent / "static"
 DB_LOCK = threading.RLock()
+IMPORT_LOCK = threading.RLock()
+IMPORT_STATE = {"active": False, "percent": 0, "stage": "", "filename": "", "error": None}
+
+def set_import_progress(percent, stage, active=True, filename=None, error=None):
+    with IMPORT_LOCK:
+        IMPORT_STATE.update({"active": active, "percent": max(0, min(100, int(percent))),
+                             "stage": stage, "error": error})
+        if filename is not None:
+            IMPORT_STATE["filename"] = filename
 
 def connect():
     DB.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +73,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data)
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/import-progress":
+            with IMPORT_LOCK:
+                return self.send_json(dict(IMPORT_STATE))
         if u.path == "/api/chats":
             with DB_LOCK, connect() as con:
                 rows = con.execute("""SELECT c.id,c.name,COUNT(m.id) count,
@@ -117,6 +129,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error":"В запросе отсутствует boundary multipart/form-data. Обновите страницу и повторите импорт."},400)
         boundary_text = (boundary_match.group(1) or boundary_match.group(2)).strip()
         boundary = boundary_text.encode("ascii", errors="strict")
+        set_import_progress(0, "Передача архива…", True)
         body = self.rfile.read(length)
 
         filename = ""
@@ -157,40 +170,51 @@ class Handler(SimpleHTTPRequestHandler):
 
         filename = Path(filename.replace("\\", "/")).name
         if payload is None or not filename:
+            set_import_progress(0, "Ошибка импорта", False, filename, "Не найден ZIP-файл в запросе.")
             return self.send_json({"error":"Сервер получил запрос, но не нашёл поле file в multipart-форме. Проверьте, что обновлена именно папка app, затем перезапустите start.bat."},400)
         if not payload.startswith(b"PK"):
+            set_import_progress(0, "Ошибка импорта", False, filename, "Файл не похож на ZIP-архив.")
             return self.send_json({"error":"Загруженный файл не похож на ZIP (нет сигнатуры PK). Возможно, выбран не ZIP-архив."},400)
-        IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
-        zip_path = IMPORTS / (datetime.now().strftime("%Y%m%d_%H%M%S_") + filename)
-        zip_path.write_bytes(payload)
         if not filename.lower().endswith(".zip"):
+            set_import_progress(0, "Ошибка импорта", False, filename, "Нужен ZIP-архив экспорта WhatsApp.")
             return self.send_json({"error":"Нужен ZIP-архив экспорта WhatsApp."},400)
         IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
         zip_path = IMPORTS / (datetime.now().strftime("%Y%m%d_%H%M%S_") + filename)
         zip_path.write_bytes(payload)
-        if not filename.lower().endswith(".zip"):
-            return self.send_json({"error":"Нужен ZIP-архив экспорта WhatsApp."},400)
-        IMPORTS.mkdir(exist_ok=True); MEDIA.mkdir(exist_ok=True)
-        zip_path = IMPORTS / (datetime.now().strftime("%Y%m%d_%H%M%S_") + filename)
-        zip_path.write_bytes(payload)
+        set_import_progress(35, "Архив загружен. Распаковка файлов…", True, filename)
         try:
-            txt, media_map, extracted = extract_zip(zip_path, MEDIA, IMPORTS)
-            msgs = parse_export(txt, media_map)
+            def extract_progress(done, total):
+                pct = 35 + int(20 * done / max(total, 1))
+                set_import_progress(pct, f"Распаковка файлов: {done} из {total}", True, filename)
+            txt, media_map, extracted = extract_zip(zip_path, MEDIA, IMPORTS, progress=extract_progress)
+            set_import_progress(56, "Чтение и разбор переписки…", True, filename)
+            def parse_progress(done, total):
+                pct = 56 + int(19 * done / max(total, 1))
+                set_import_progress(pct, f"Разбор сообщений: {done:,} из {total:,}".replace(",", " "), True, filename)
+            msgs = parse_export(txt, media_map, progress=parse_progress)
             name = chat_name(txt)
+            set_import_progress(76, "Сохранение сообщений в базу данных…", True, filename)
             backup_db()
             added = 0
+            total_msgs = len(msgs)
             with DB_LOCK, connect() as con:
                 con.execute("INSERT OR IGNORE INTO chats(name,created_at) VALUES(?,?)",(name,datetime.now().isoformat(sep=" ")))
                 chat_id = con.execute("SELECT id FROM chats WHERE name=?",(name,)).fetchone()["id"]
-                for m in msgs:
+                for index, m in enumerate(msgs, 1):
                     canonical = "\x1f".join([name,m["timestamp"],m["sender"],m["text"],m["media_path"] or ""])
                     fp = hashlib.sha256(canonical.encode("utf-8",errors="replace")).hexdigest()
                     cur = con.execute("""INSERT OR IGNORE INTO messages
                         (chat_id,timestamp,sender,body,media_path,media_type,fingerprint)
                         VALUES(?,?,?,?,?,?,?)""",(chat_id,m["timestamp"],m["sender"],m["text"],m["media_path"],m["media_type"],fp))
                     added += cur.rowcount
-            return self.send_json({"ok":True,"chat":name,"parsed":len(msgs),"added":added,"skipped":len(msgs)-added})
+                    if index % 100 == 0 or index == total_msgs:
+                        pct = 76 + int(23 * index / max(total_msgs, 1))
+                        set_import_progress(pct, f"Сохранение сообщений: {index:,} из {total_msgs:,}".replace(",", " "), True, filename)
+            result = {"ok":True,"chat":name,"parsed":len(msgs),"added":added,"skipped":len(msgs)-added}
+            set_import_progress(100, "Импорт завершён", False, filename)
+            return self.send_json(result)
         except Exception as e:
+            set_import_progress(0, "Ошибка импорта", False, filename, str(e))
             return self.send_json({"error":str(e)},500)
 
 if __name__ == "__main__":
